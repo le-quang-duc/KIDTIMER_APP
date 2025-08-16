@@ -899,6 +899,17 @@ fun HomeScreen(navController: NavHostController) {
     
     LaunchedEffect(Unit) {
         checkAndRequestPermissions(context)
+        // Ensure background schedule enforcement runs
+        try {
+            val intent = Intent(context, ScheduleService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        } catch (e: Exception) {
+            Log.e("MainActivity", "Failed to start ScheduleService", e)
+        }
         var lastCheckedTime = 0L
         var lastWarningTime = 0L
         
@@ -928,7 +939,7 @@ fun HomeScreen(navController: NavHostController) {
             
             val prefs = context.getSharedPreferences("settings_prefs", Context.MODE_PRIVATE)
             val cameraDetectionEnabled = prefs.getBoolean("cameraDetectionEnabled", true)
-            if (cameraDetectionEnabled) {
+            if (cameraDetectionEnabled && Settings.canDrawOverlays(context)) {
                 startCameraMonitoring(context)
             }
             
@@ -1044,18 +1055,37 @@ fun checkAndExecuteSchedules(context: Context) {
     val nowSeconds = now.get(java.util.Calendar.HOUR_OF_DAY) * 3600 + 
                      now.get(java.util.Calendar.MINUTE) * 60 + 
                      now.get(java.util.Calendar.SECOND)
+    val nowMs = System.currentTimeMillis()
+    val todayStartMs = (nowMs / (24 * 60 * 60 * 1000)) * (24 * 60 * 60 * 1000)
     
     val prefs = context.getSharedPreferences("schedule_execution", Context.MODE_PRIVATE)
     
     for ((index, schedule) in schedules.withIndex()) {
         val startSeconds = schedule.startHour * 3600 + schedule.startMinute * 60 + schedule.startSecond
+        val endSeconds = schedule.endHour * 3600 + schedule.endMinute * 60 + schedule.endSecond
+        val inTime = nowSeconds in startSeconds..endSeconds
         val scheduleKey = "schedule_${index}_${startSeconds}"
+        val endMs = todayStartMs + (endSeconds * 1000L)
+        
+        if (schedule.action == "Khóa máy") {
+            if (inTime) {
+                val bypass = isBypassActiveFor(context, scheduleKey, nowMs)
+                val lockPrefs = context.getSharedPreferences("lock_state", Context.MODE_PRIVATE)
+                val overlayActive = lockPrefs.getBoolean("overlay_active", false)
+                if (!bypass && !overlayActive) {
+                    showLockOverlay(context, scheduleKey, endMs)
+                }
+            } else {
+                // Outside lock window -> hide overlay if shown and clear bypass if expired
+                hideLockOverlay(context)
+            }
+        }
+        
         val lastExecuted = prefs.getLong(scheduleKey, 0)
-        val currentDay = System.currentTimeMillis() / (24 * 60 * 60 * 1000)
+        val currentDay = nowMs / (24 * 60 * 60 * 1000)
         val lastExecutedDay = lastExecuted / (24 * 60 * 60 * 1000)
         
-        // Check if we're at the start time and haven't executed today
-        if (Math.abs(nowSeconds - startSeconds) <= 5 && currentDay > lastExecutedDay) {
+        if (kotlin.math.abs(nowSeconds - startSeconds) <= 5 && currentDay > lastExecutedDay) {
             when (schedule.action) {
                 "Mở link giải trí" -> {
                     if (schedule.link.isNotBlank()) {
@@ -1063,11 +1093,7 @@ fun checkAndExecuteSchedules(context: Context) {
                             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(schedule.link))
                             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             context.startActivity(intent)
-                            
-                            // Mark as executed
                             prefs.edit().putLong(scheduleKey, System.currentTimeMillis()).apply()
-                            
-                            // Add to history
                             addAppHistory(context, "Schedule", "Mở link: ${schedule.link}", System.currentTimeMillis())
                         } catch (e: Exception) {
                             Log.e("MainActivity", "Error opening link: ${schedule.link}", e)
@@ -1075,7 +1101,9 @@ fun checkAndExecuteSchedules(context: Context) {
                     }
                 }
                 "Khóa máy" -> {
-                    // Lock device logic can be added here if needed
+                    if (!isBypassActiveFor(context, scheduleKey, nowMs)) {
+                        showLockOverlay(context, scheduleKey, endMs)
+                    }
                     prefs.edit().putLong(scheduleKey, System.currentTimeMillis()).apply()
                     addAppHistory(context, "Schedule", "Khóa máy theo lịch", System.currentTimeMillis())
                 }
@@ -1088,7 +1116,7 @@ fun checkAndRequestPermissions(context: Context) {
     val prefs = context.getSharedPreferences("permission_prefs", Context.MODE_PRIVATE)
     val overlayRequested = prefs.getBoolean("overlay_requested", false)
     
-    if (!Settings.canDrawOverlays(context) && !overlayRequested) {
+    if (!Settings.canDrawOverlays(context)) {
         prefs.edit().putBoolean("overlay_requested", true).apply()
         val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + context.packageName))
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
