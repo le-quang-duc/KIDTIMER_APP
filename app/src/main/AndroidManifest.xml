@@ -43,6 +43,11 @@
             android:exported="false" />
 
         <service
+            android:name=".LockOverlayService"
+            android:enabled="true"
+            android:exported="false" />
+
+        <service
             android:name=".ScheduleService"
             android:enabled="true"
             android:exported="false"
