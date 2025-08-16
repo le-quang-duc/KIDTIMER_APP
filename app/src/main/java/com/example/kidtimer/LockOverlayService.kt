@@ -1,10 +1,15 @@
 package com.example.kidtimer
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.graphics.PixelFormat
+import android.os.Build
 import android.os.IBinder
+import android.provider.Settings
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
@@ -12,6 +17,7 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
+import androidx.core.app.NotificationCompat
 
 class LockOverlayService : Service() {
     private var windowManager: WindowManager? = null
@@ -20,7 +26,26 @@ class LockOverlayService : Service() {
     private var activeScheduleKey: String? = null
     private var activeEndMs: Long = 0L
 
+    private val CHANNEL_ID = "LockOverlayChannel"
+
+    override fun onCreate() {
+        super.onCreate()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Khóa màn hình",
+                NotificationManager.IMPORTANCE_LOW
+            )
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(channel)
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForeground(1002, createNotification())
+        }
+
         val action = intent?.getStringExtra("action") ?: "SHOW"
         if (action == "HIDE") {
             stopSelf()
@@ -33,8 +58,23 @@ class LockOverlayService : Service() {
         return START_NOT_STICKY
     }
 
+    private fun createNotification(): Notification {
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("KidTimer")
+            .setContentText("Khóa màn hình đang bật")
+            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setOngoing(true)
+            .build()
+    }
+
     private fun showOverlay() {
         if (overlayView != null) return
+
+        if (!Settings.canDrawOverlays(this)) {
+            // Không có quyền overlay, dừng dịch vụ để tránh crash
+            stopSelf()
+            return
+        }
 
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         val inflater = LayoutInflater.from(this)
@@ -51,7 +91,6 @@ class LockOverlayService : Service() {
             val inputPin = pinInput.text?.toString() ?: ""
             val savedPin = getPin(this)
             if (savedPin.isNullOrEmpty() || inputPin == savedPin) {
-                // Store bypass-until-end for the current schedule
                 val prefs = getSharedPreferences("lock_state", Context.MODE_PRIVATE)
                 val scheduleKey = activeScheduleKey
                 val endMs = activeEndMs
@@ -70,11 +109,10 @@ class LockOverlayService : Service() {
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             else
                 WindowManager.LayoutParams.TYPE_PHONE,
-            // Receive input to block touches to apps behind
             0,
             PixelFormat.TRANSLUCENT
         )
@@ -89,7 +127,6 @@ class LockOverlayService : Service() {
             windowManager?.removeView(overlayView)
             overlayView = null
         }
-        // Clear overlay_active flag when service is destroyed
         val prefs = getSharedPreferences("lock_state", Context.MODE_PRIVATE)
         prefs.edit().putBoolean("overlay_active", false).apply()
     }

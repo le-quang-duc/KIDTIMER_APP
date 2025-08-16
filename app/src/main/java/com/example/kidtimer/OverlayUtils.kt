@@ -14,16 +14,19 @@ fun showLockOverlay(context: Context, scheduleKey: String, endMs: Long) {
 	intent.putExtra("action", "SHOW")
 	intent.putExtra("schedule_key", scheduleKey)
 	intent.putExtra("end_ms", endMs)
-	context.startService(intent)
-	// mark overlay active
+	if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+		context.startForegroundService(intent)
+	} else {
+		context.startService(intent)
+	}
 	val prefs = context.getSharedPreferences("lock_state", Context.MODE_PRIVATE)
 	prefs.edit().putBoolean("overlay_active", true).apply()
 }
 
 fun hideLockOverlay(context: Context) {
-	val intent = Intent(context, LockOverlayService::class.java)
-	intent.putExtra("action", "HIDE")
-	context.startService(intent)
+	try {
+		context.stopService(Intent(context, LockOverlayService::class.java))
+	} catch (_: Exception) {}
 }
 
 fun isBypassActiveFor(context: Context, scheduleKey: String, nowMs: Long): Boolean {

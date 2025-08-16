@@ -939,7 +939,7 @@ fun HomeScreen(navController: NavHostController) {
             
             val prefs = context.getSharedPreferences("settings_prefs", Context.MODE_PRIVATE)
             val cameraDetectionEnabled = prefs.getBoolean("cameraDetectionEnabled", true)
-            if (cameraDetectionEnabled) {
+            if (cameraDetectionEnabled && Settings.canDrawOverlays(context)) {
                 startCameraMonitoring(context)
             }
             
@@ -1076,7 +1076,7 @@ fun checkAndExecuteSchedules(context: Context) {
                     showLockOverlay(context, scheduleKey, endMs)
                 }
             } else {
-                // Outside lock window -> hide overlay if shown
+                // Outside lock window -> hide overlay if shown and clear bypass if expired
                 hideLockOverlay(context)
             }
         }
@@ -1116,7 +1116,7 @@ fun checkAndRequestPermissions(context: Context) {
     val prefs = context.getSharedPreferences("permission_prefs", Context.MODE_PRIVATE)
     val overlayRequested = prefs.getBoolean("overlay_requested", false)
     
-    if (!Settings.canDrawOverlays(context) && !overlayRequested) {
+    if (!Settings.canDrawOverlays(context)) {
         prefs.edit().putBoolean("overlay_requested", true).apply()
         val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + context.packageName))
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
